@@ -1,0 +1,22 @@
+# Build
+build/
+out/
+cmake-build-*/
+CMakeUserPresets.json
+compile_commands.json
+
+# Tooling / IDE
+.cache/
+.idea/
+.vs/
+.vscode/
+
+# Compiled artefacts
+*.o
+*.obj
+*.a
+*.so
+*.dylib
+*.lib
+*.dll
+*.exe
