@@ -5,7 +5,7 @@
 #include <functional>
 
 namespace utils {
-    double getRandom(float min = -2.0, float max = 2.0);
+    double getRandom(float min, float max);
 
     struct PairHash {
         std::size_t operator()(const std::pair<int, int>& p) const {

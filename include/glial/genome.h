@@ -4,6 +4,7 @@
 #include <glial/network/node.h>
 #include <glial/genome/synapse.h>
 #include <glial/genome/innovation_tracker.h>
+#include <glial/evolution_config.h>
 
 #include <optional>
 #include <unordered_map>
@@ -19,7 +20,8 @@ public:
 
     Genome(int inputNumber, int outputNumber);
     // Constructor used for Crossover:
-    Genome(Genome& fitterParent, Genome& otherParent, InnovationTracker& tracker);
+    Genome(Genome& fitterParent, Genome& otherParent, InnovationTracker& tracker,
+           const CrossoverConfig& crossoverCfg, const MutationConfig& mutationCfg);
     ~Genome() = default;
 
     // Computing network
@@ -36,9 +38,9 @@ public:
     std::vector<Synapse>& getConnectionGenes() {std::sort(connectionGenes.begin(), connectionGenes.end(), compareInnovation); return connectionGenes;};
     void setupNewNode(int start, int end, double weight, InnovationTracker& tracker);
 
-    double compareSimilarity(Genome& genome);
+    double compareSimilarity(Genome& genome, const SpeciationConfig& cfg);
 
-    void runMutate(InnovationTracker& tracker) {mutate(tracker);};
+    void runMutate(InnovationTracker& tracker, const MutationConfig& cfg) {mutate(tracker, cfg);};
 
     // Functions for testing
     void addConnection(Synapse& synapse) {connectionGenes.push_back(synapse);};
@@ -61,22 +63,17 @@ private:
     // Crossover functions
     static bool compareInnovation(Synapse& synapse1, Synapse& synapse2);
 
-    // Speciation functions
-    const double c1 = 1.0;
-    const double c2 = 1.0;
-    const double c3 = 0.4;
-
     // Topological sort
     std::vector<int> topSort();
 
     // Mutation functions
-    void mutate(InnovationTracker& tracker); // Mutation wrapper
-    void mutateConnection(InnovationTracker& tracker); // Add connection
+    void mutate(InnovationTracker& tracker, const MutationConfig& cfg); // Mutation wrapper
+    void mutateConnection(InnovationTracker& tracker, const MutationConfig& cfg); // Add connection
     void mutateNode(InnovationTracker& tracker); // Add node in existing connection
     // mutateEnabled handled by crossover constructor
-    void mutateWeight();
-    void perturbeWeight(); // Multiply between [0,2]
-    void randomWeight(); // In the name
+    void mutateWeight(const MutationConfig& cfg);
+    void perturbWeight(const MutationConfig& cfg); // Multiply by a random factor in [cfg.perturbMin, cfg.perturbMax]
+    void randomWeight(const MutationConfig& cfg); // New weight in [cfg.weightMin, cfg.weightMax]
     void enableConnection();
     void disableConnection();
 

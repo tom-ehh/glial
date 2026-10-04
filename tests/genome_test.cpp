@@ -156,6 +156,7 @@ class CrossoverTests : public ::testing::Test {
     Genome first;
     Genome second;
     InnovationTracker tracker;
+    EvolutionConfig config;
 };
 
 TEST_F(CrossoverTests, CrossoverTest_CorrectNodeSorting) {
@@ -163,23 +164,23 @@ TEST_F(CrossoverTests, CrossoverTest_CorrectNodeSorting) {
 }
 
 TEST_F(CrossoverTests, CrossoverTests_CorrectChildLength) {
-    auto child = Genome(first, second, tracker);
+    auto child = Genome(first, second, tracker, config.crossover, config.mutation);
     ASSERT_EQ(child.getConnections().size(), 6);
 }
 
 TEST_F(CrossoverTests, CrossoverTests_CorrectMatchingGenes) {
-    auto child = Genome(first, second, tracker);
+    auto child = Genome(first, second, tracker, config.crossover, config.mutation);
     // ASSERT_FALSE(child.getConnectionGenes()[1].isEnabled);
     ASSERT_TRUE(child.getConnections()[0]._weight == 0.5 || child.getConnections()[0]._weight == -0.5);
 }
 
 TEST_F(CrossoverTests, CrossoverTests_CorrectDisjointGenes) {
-    auto child = Genome(first, second, tracker);
+    auto child = Genome(first, second, tracker, config.crossover, config.mutation);
     ASSERT_EQ(child.getConnectionGenes()[5].innovation, 8);
 }
 
 TEST_F(CrossoverTests, CrossoverTests_CorrectExcessGenes) {
-    auto child = Genome(second, first, tracker);
+    auto child = Genome(second, first, tracker, config.crossover, config.mutation);
     ASSERT_EQ(child.getConnections().size(), 9);
 }
 
@@ -458,29 +459,30 @@ protected:
 
     Genome first;
     Genome second;
+    SpeciationConfig speciation;
 };
 
 TEST_F(CompareTests, CompareTests_CorrectComparison) {
-    auto result = round(first.compareSimilarity(second)*1000);
+    auto result = round(first.compareSimilarity(second, speciation)*1000);
     ASSERT_EQ(result, 5288);
 }
 
 TEST_F(CompareTests, CompareTests_Commutativity) {
-    auto result1 = first.compareSimilarity(second);
-    auto result2 = second.compareSimilarity(first);
+    auto result1 = first.compareSimilarity(second, speciation);
+    auto result2 = second.compareSimilarity(first, speciation);
 
     ASSERT_EQ(result1, result2);
 }
 
 TEST_F(CompareTests, CompareTests_SimilarToItself) {
-    auto result = first.compareSimilarity(first);
+    auto result = first.compareSimilarity(first, speciation);
     ASSERT_EQ(result, 0);
 }
 
 TEST_F(CompareTests, CompareTests_NewSimilarToNew) {
     Genome genome1(5,1);
     Genome genome2(5,1);
-    auto result = genome1.compareSimilarity(genome2);
+    auto result = genome1.compareSimilarity(genome2, speciation);
 
     ASSERT_EQ(result, 0);
 }

@@ -10,8 +10,6 @@ public:
     void changeEnable() {isEnabled = !isEnabled;}
     void enable() {isEnabled = true;}
     void disable() {isEnabled = false;}
-    void changeWeight(double newWeight) {_weight = newWeight;}
-    void perturbeWeight(double multiplier) {_weight *= multiplier;}
 
     bool isEnabled = true;
     int _start;

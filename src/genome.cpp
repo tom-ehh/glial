@@ -20,7 +20,8 @@ Genome::Genome(int inputNumber, int outputNumber) {
     setIONodes(inputNumber, outputNumber);
 }
 
-Genome::Genome(Genome &fitterParent, Genome &otherParent, InnovationTracker& tracker) {
+Genome::Genome(Genome &fitterParent, Genome &otherParent, InnovationTracker& tracker,
+               const CrossoverConfig& crossoverCfg, const MutationConfig& mutationCfg) {
     // Insert bias Node
     nodes[0] = std::make_shared<Node>(NodeType::BIAS, 0);
 
@@ -52,8 +53,7 @@ Genome::Genome(Genome &fitterParent, Genome &otherParent, InnovationTracker& tra
 
             // Handle mutation("if disabled in either parent, 75% it is disabled")
             if (!fitGenes[i].isEnabled || !otherGenes[j].isEnabled) {
-                constexpr double probMutDis = 0.75;
-                if (utils::getRandom(0,1) < probMutDis) {connectionGenes.back().disable();}
+                if (utils::getRandom(0,1) < crossoverCfg.probInheritDisabled) {connectionGenes.back().disable();}
             }
             i++; j++;
         }
@@ -73,7 +73,7 @@ Genome::Genome(Genome &fitterParent, Genome &otherParent, InnovationTracker& tra
     }
 
     // Mutation
-    mutate(tracker);
+    mutate(tracker, mutationCfg);
 
     // Prepares network for computation
     inferNetwork();
@@ -123,7 +123,7 @@ bool Genome::compareInnovation(Synapse& synapse1, Synapse& synapse2) {
     return synapse1.innovation < synapse2.innovation;
 }
 
-double Genome::compareSimilarity(Genome &genome) {
+double Genome::compareSimilarity(Genome &genome, const SpeciationConfig& cfg) {
     const auto selfGenome = getConnectionGenes();
     const auto otherGenome = genome.getConnectionGenes();
 
@@ -138,7 +138,7 @@ double Genome::compareSimilarity(Genome &genome) {
 
     auto N = static_cast<int>(std::max(selfGenome.size(), otherGenome.size()));
 
-    if (N < 20) N = 1;
+    if (N < cfg.minGenesToNormalize) N = 1;
 
     int i = 0, j = 0;
 
@@ -156,10 +156,10 @@ double Genome::compareSimilarity(Genome &genome) {
     while (i < selfGenome.size()) {excess++; i++;};
     while (j < otherGenome.size()) {excess++; j++;}
 
-    auto output = c1*excess/N+c2*disjoint/N;
+    auto output = cfg.excessCoeff*excess/N+cfg.disjointCoeff*disjoint/N;
 
     if (std::min(selfGenome.size(), otherGenome.size()) > 0) {
-        output += c3*weightDifference/equal;
+        output += cfg.weightDiffCoeff*weightDifference/equal;
     }
 
     return output;
@@ -169,23 +169,26 @@ double Genome::compareSimilarity(Genome &genome) {
 
 
 
-void Genome::mutateWeight() {
-    constexpr double perturbeOverRandom = 0.9;
-
-    if (utils::getRandom(0, 1) < perturbeOverRandom) {
-        perturbeWeight();
+void Genome::mutateWeight(const MutationConfig& cfg) {
+    if (utils::getRandom(0, 1) < cfg.probPerturbOverRandom) {
+        perturbWeight(cfg);
     }
-    else randomWeight();
+    else randomWeight(cfg);
 }
 
-void Genome::randomWeight() {
+void Genome::randomWeight(const MutationConfig& cfg) {
     const auto id = static_cast<int>(utils::getRandom(0,connectionGenes.size()));
-    connectionGenes[id].changeWeight(utils::getRandom());
+
+    connectionGenes[id]._weight = utils::getRandom(cfg.weightMin, cfg.weightMax);
 }
 
-void Genome::perturbeWeight() {
+void Genome::perturbWeight(const MutationConfig& cfg) {
     const auto id = static_cast<int>(utils::getRandom(0,connectionGenes.size()));
-    connectionGenes[id].perturbeWeight(utils::getRandom(0,2));
+
+    auto &synapse = connectionGenes[id];
+    auto mult = utils::getRandom(cfg.perturbMin, cfg.perturbMax);
+    
+    synapse._weight *= mult;
 }
 
 void Genome::mutateNode(InnovationTracker& tracker) {
@@ -219,7 +222,7 @@ void Genome::setupNewNode(int start, int end, double weight, InnovationTracker& 
     connectionGenes.emplace_back(start, end, weight, innovation);
 }
 
-void Genome::mutateConnection(InnovationTracker& tracker) {
+void Genome::mutateConnection(InnovationTracker& tracker, const MutationConfig& cfg) {
     auto sortedNodes = topSort();
 
     const int startNodeId = static_cast<int>(utils::getRandom(0,sortedNodes.size()-ONodes));
@@ -230,7 +233,7 @@ void Genome::mutateConnection(InnovationTracker& tracker) {
     if (tracker.isNew(newPair)) {
         const int innovation = tracker.innovationFor(newPair);
 
-        connectionGenes.emplace_back(newPair.first, newPair.second, utils::getRandom(), innovation);
+        connectionGenes.emplace_back(newPair.first, newPair.second, utils::getRandom(cfg.weightMin, cfg.weightMax), innovation);
     } else {
         const int innovation = tracker.innovationFor(newPair);
         auto it = std::ranges::find_if(
@@ -241,7 +244,7 @@ void Genome::mutateConnection(InnovationTracker& tracker) {
         // If genome already has it, enable and give up on adding
         if (it != connectionGenes.end()) {it->enable(); return;}
 
-        connectionGenes.emplace_back(newPair.first, newPair.second, utils::getRandom(), innovation);
+        connectionGenes.emplace_back(newPair.first, newPair.second, utils::getRandom(cfg.weightMin, cfg.weightMax), innovation);
     }
 }
 
@@ -271,21 +274,16 @@ void Genome::disableConnection() {
     enabledConnections[connectionToDisable]->disable();
 }
 
-void Genome::mutate(InnovationTracker& tracker) {
-    constexpr double probMutWeight = 0.8;
-    constexpr double probMutConn = 0.05;
-    constexpr double probMutNode = 0.03;
-    constexpr double probDisConn = 0.2;
-    constexpr double probEnConn = 0.1;
+void Genome::mutate(InnovationTracker& tracker, const MutationConfig& cfg) {
 
     if (!connectionGenes.empty()) {
-        if (utils::getRandom(0,1) < probMutNode) mutateNode(tracker);
-        if (utils::getRandom(0,1) < probMutWeight) mutateWeight();
-        if (utils::getRandom(0,1) < probEnConn) enableConnection();
-        if (utils::getRandom(0,1) < probDisConn) disableConnection();
+        if (utils::getRandom(0,1) < cfg.probAddNode) mutateNode(tracker);
+        if (utils::getRandom(0,1) < cfg.probMutateWeight) mutateWeight(cfg);
+        if (utils::getRandom(0,1) < cfg.probEnableConnection) enableConnection();
+        if (utils::getRandom(0,1) < cfg.probDisableConnection) disableConnection();
     }
 
-    if (utils::getRandom(0,1) < probMutConn) mutateConnection(tracker);
+    if (utils::getRandom(0,1) < cfg.probAddConnection) mutateConnection(tracker, cfg);
 
 }
 
