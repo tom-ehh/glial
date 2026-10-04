@@ -3,6 +3,7 @@
 
 #include <glial/network/node.h>
 #include <glial/genome/synapse.h>
+#include <glial/genome/innovation_tracker.h>
 
 #include <optional>
 #include <unordered_map>
@@ -18,46 +19,26 @@ public:
 
     Genome(int inputNumber, int outputNumber);
     // Constructor used for Crossover:
-    Genome(Genome& fitterParent, Genome& otherParent);
+    Genome(Genome& fitterParent, Genome& otherParent, InnovationTracker& tracker);
     ~Genome() = default;
 
     // Computing network
     std::vector<double> getOutput(const std::vector<double> &input);
 
-    inline static int innovationNumber = 1;
-    static int getInnovation() {return innovationNumber++;};
-
     inline static int hiddenNodeNumber = 1;
     static int getNodeNumber() {return hiddenNodeNumber++;}
-
-    // Hash function for std::pair<int><int>
-    struct PairHash {
-        std::size_t operator()(const std::pair<int, int>& p) const {
-            // Get hash values for both components
-            std::size_t h1 = std::hash<int>{}(p.first);
-            std::size_t h2 = std::hash<int>{}(p.second);
-
-            // Combine the hash values using bitwise operations
-            return h1 ^ (h2 + 0x9e3779b9 + (h1 << 6) + (h1 >> 2));
-        }
-    };
-
-    inline static std::unordered_map<std::pair<int,int>, int, PairHash> synapseMap;
-    static bool checkSynapseMap(std::pair<int,int> synapse) {return synapseMap.contains(synapse);};
-    static int getSynapseNumber(std::pair<int,int> synapse) {return synapseMap[synapse];};
-    static void addSynapseNumber(std::pair<int,int> synapse, int historicalNumber) {synapseMap[synapse] = historicalNumber;};
 
     inline static int INodes;
     inline static int ONodes;
     static int getIONodes() {return INodes+ONodes;}
     static void setIONodes(int inputs, int outputs) {INodes=inputs; ONodes=outputs;};
 
-    std::vector<Synapse>& getConnectionGenes() {std::sort(connectionGenes.begin(), connectionGenes.end(), compareHistorical); return connectionGenes;};
-    void setupNewNode(int start, int end, double weight);
+    std::vector<Synapse>& getConnectionGenes() {std::sort(connectionGenes.begin(), connectionGenes.end(), compareInnovation); return connectionGenes;};
+    void setupNewNode(int start, int end, double weight, InnovationTracker& tracker);
 
     double compareSimilarity(Genome& genome);
 
-    void runMutate() {mutate();};
+    void runMutate(InnovationTracker& tracker) {mutate(tracker);};
 
     // Functions for testing
     void addConnection(Synapse& synapse) {connectionGenes.push_back(synapse);};
@@ -78,7 +59,7 @@ private:
 
 
     // Crossover functions
-    static bool compareHistorical(Synapse& synapse1, Synapse& synapse2);
+    static bool compareInnovation(Synapse& synapse1, Synapse& synapse2);
 
     // Speciation functions
     const double c1 = 1.0;
@@ -89,9 +70,9 @@ private:
     std::vector<int> topSort();
 
     // Mutation functions
-    void mutate(); // Mutation wrapper
-    void mutateConnection(); // Add connection
-    void mutateNode(); // Add node in existing connection
+    void mutate(InnovationTracker& tracker); // Mutation wrapper
+    void mutateConnection(InnovationTracker& tracker); // Add connection
+    void mutateNode(InnovationTracker& tracker); // Add node in existing connection
     // mutateEnabled handled by crossover constructor
     void mutateWeight();
     void perturbeWeight(); // Multiply between [0,2]

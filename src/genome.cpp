@@ -20,7 +20,7 @@ Genome::Genome(int inputNumber, int outputNumber) {
     setIONodes(inputNumber, outputNumber);
 }
 
-Genome::Genome(Genome &fitterParent, Genome &otherParent) {
+Genome::Genome(Genome &fitterParent, Genome &otherParent, InnovationTracker& tracker) {
     // Insert bias Node
     nodes[0] = std::make_shared<Node>(NodeType::BIAS, 0);
 
@@ -44,7 +44,7 @@ Genome::Genome(Genome &fitterParent, Genome &otherParent) {
 
     while (i < fitGenes.size() && j < otherGenes.size()) {
         // Matching pair(handle mutateEnabled)
-        if (fitGenes[i].historicalNumber == otherGenes[j].historicalNumber) {
+        if (fitGenes[i].innovation == otherGenes[j].innovation) {
             // Choose random version
             if (static_cast<int>(utils::getRandom(0,2)) == 1)
                 connectionGenes.push_back(fitGenes[i]);
@@ -58,7 +58,7 @@ Genome::Genome(Genome &fitterParent, Genome &otherParent) {
             i++; j++;
         }
         // Disjoint in fitter parent
-        else if (fitGenes[i].historicalNumber < otherGenes[j].historicalNumber) {
+        else if (fitGenes[i].innovation < otherGenes[j].innovation) {
             connectionGenes.push_back(fitGenes[i]);
             i++;
         }
@@ -73,7 +73,7 @@ Genome::Genome(Genome &fitterParent, Genome &otherParent) {
     }
 
     // Mutation
-    mutate();
+    mutate(tracker);
 
     // Prepares network for computation
     inferNetwork();
@@ -119,8 +119,8 @@ void Genome::inferNetwork() {
     }
 }
 
-bool Genome::compareHistorical(Synapse& synapse1, Synapse& synapse2) {
-    return synapse1.historicalNumber < synapse2.historicalNumber;
+bool Genome::compareInnovation(Synapse& synapse1, Synapse& synapse2) {
+    return synapse1.innovation < synapse2.innovation;
 }
 
 double Genome::compareSimilarity(Genome &genome) {
@@ -143,12 +143,12 @@ double Genome::compareSimilarity(Genome &genome) {
     int i = 0, j = 0;
 
     while (i < selfGenome.size() && j < otherGenome.size()) {
-        if (selfGenome[i].historicalNumber == otherGenome[j].historicalNumber) {
+        if (selfGenome[i].innovation == otherGenome[j].innovation) {
             weightDifference += std::abs(selfGenome[i]._weight - otherGenome[j]._weight);
             i++; j++; equal++;
             continue;
         }
-        if (selfGenome[i].historicalNumber < otherGenome[j].historicalNumber) i++;
+        if (selfGenome[i].innovation < otherGenome[j].innovation) i++;
         else {j++;}
         disjoint++;
     }
@@ -188,7 +188,7 @@ void Genome::perturbeWeight() {
     connectionGenes[id].perturbeWeight(utils::getRandom(0,2));
 }
 
-void Genome::mutateNode() {
+void Genome::mutateNode(InnovationTracker& tracker) {
     // Create a vector of viable connections
     std::vector<Synapse*> viableConnections;
 
@@ -208,39 +208,40 @@ void Genome::mutateNode() {
 
     const int newNodeNumber = getNodeNumber() + getIONodes();
 
-    setupNewNode(start, newNodeNumber, 1);
-    setupNewNode(newNodeNumber, end, weight);
+    setupNewNode(start, newNodeNumber, 1, tracker);
+    setupNewNode(newNodeNumber, end, weight, tracker);
 }
 
-void Genome::setupNewNode(int start, int end, double weight) {
-    auto historicalNumber = getInnovation();
-    connectionGenes.emplace_back(start, end, weight, historicalNumber);
-    synapseMap[std::pair(start,end)] = historicalNumber;
+void Genome::setupNewNode(int start, int end, double weight, InnovationTracker& tracker) {
+    auto pair = std::make_pair(start,end);
+    int innovation = tracker.innovationFor(pair);
+
+    connectionGenes.emplace_back(start, end, weight, innovation);
 }
 
-void Genome::mutateConnection() {
+void Genome::mutateConnection(InnovationTracker& tracker) {
     auto sortedNodes = topSort();
 
     const int startNodeId = static_cast<int>(utils::getRandom(0,sortedNodes.size()-ONodes));
     const int endNodeId = static_cast<int>(utils::getRandom(std::max(INodes+1, startNodeId+1),sortedNodes.size()));
 
     auto newPair = std::make_pair(sortedNodes[startNodeId], sortedNodes[endNodeId]);
-    // Check if mutation already exists
-    if (synapseMap.contains(newPair)) {
-        // Check if genome has mutation
-        const int historicalNumber = synapseMap[std::pair(sortedNodes[startNodeId], sortedNodes[endNodeId])];
-        for (auto &synapse : connectionGenes) {
-            // If exists, enable and give up on adding
-            if (synapse.historicalNumber == historicalNumber) {synapse.enable(); return;}
-        }
-        // If it doesn't add with old historicalNumber
-        connectionGenes.emplace_back(sortedNodes[startNodeId], sortedNodes[endNodeId], utils::getRandom(), historicalNumber);
-    }
-    // It's a new mutation:
-    else {
-        const auto historicalNumber = getInnovation();
-        connectionGenes.emplace_back(sortedNodes[startNodeId], sortedNodes[endNodeId], utils::getRandom(), historicalNumber);
-        synapseMap[std::pair(sortedNodes[startNodeId], sortedNodes[endNodeId])] = historicalNumber;
+
+    if (tracker.isNew(newPair)) {
+        const int innovation = tracker.innovationFor(newPair);
+
+        connectionGenes.emplace_back(newPair.first, newPair.second, utils::getRandom(), innovation);
+    } else {
+        const int innovation = tracker.innovationFor(newPair);
+        auto it = std::ranges::find_if(
+            connectionGenes,
+            [&](const Synapse& s) { return s.innovation == innovation; }
+        );
+
+        // If genome already has it, enable and give up on adding
+        if (it != connectionGenes.end()) {it->enable(); return;}
+
+        connectionGenes.emplace_back(newPair.first, newPair.second, utils::getRandom(), innovation);
     }
 }
 
@@ -270,7 +271,7 @@ void Genome::disableConnection() {
     enabledConnections[connectionToDisable]->disable();
 }
 
-void Genome::mutate() {
+void Genome::mutate(InnovationTracker& tracker) {
     constexpr double probMutWeight = 0.8;
     constexpr double probMutConn = 0.05;
     constexpr double probMutNode = 0.03;
@@ -278,13 +279,13 @@ void Genome::mutate() {
     constexpr double probEnConn = 0.1;
 
     if (!connectionGenes.empty()) {
-        if (utils::getRandom(0,1) < probMutNode) mutateNode();
+        if (utils::getRandom(0,1) < probMutNode) mutateNode(tracker);
         if (utils::getRandom(0,1) < probMutWeight) mutateWeight();
         if (utils::getRandom(0,1) < probEnConn) enableConnection();
         if (utils::getRandom(0,1) < probDisConn) disableConnection();
     }
 
-    if (utils::getRandom(0,1) < probMutConn) mutateConnection();
+    if (utils::getRandom(0,1) < probMutConn) mutateConnection(tracker);
 
 }
 

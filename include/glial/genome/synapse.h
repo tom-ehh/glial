@@ -5,7 +5,7 @@
 
 class Synapse {
 public:
-    Synapse(int start, int end, double weight, int innovationNumber): _start(start), _end(end), _weight(weight), historicalNumber(innovationNumber) {};
+    Synapse(int start, int end, double weight, int innovation): _start(start), _end(end), _weight(weight), innovation(innovation) {};
     ~Synapse() = default;
     void changeEnable() {isEnabled = !isEnabled;}
     void enable() {isEnabled = true;}
@@ -17,7 +17,7 @@ public:
     int _start;
     int _end;
     double _weight;
-    int historicalNumber;
+    int innovation;
 };
 
 #endif //SYNAPSE_H

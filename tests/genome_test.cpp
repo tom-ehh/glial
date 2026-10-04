@@ -155,30 +155,31 @@ class CrossoverTests : public ::testing::Test {
     }
     Genome first;
     Genome second;
+    InnovationTracker tracker;
 };
 
 TEST_F(CrossoverTests, CrossoverTest_CorrectNodeSorting) {
-    ASSERT_EQ(first.getConnectionGenes()[5].historicalNumber, 8);
+    ASSERT_EQ(first.getConnectionGenes()[5].innovation, 8);
 }
 
 TEST_F(CrossoverTests, CrossoverTests_CorrectChildLength) {
-    auto child = Genome(first, second);
+    auto child = Genome(first, second, tracker);
     ASSERT_EQ(child.getConnections().size(), 6);
 }
 
 TEST_F(CrossoverTests, CrossoverTests_CorrectMatchingGenes) {
-    auto child = Genome(first, second);
+    auto child = Genome(first, second, tracker);
     // ASSERT_FALSE(child.getConnectionGenes()[1].isEnabled);
     ASSERT_TRUE(child.getConnections()[0]._weight == 0.5 || child.getConnections()[0]._weight == -0.5);
 }
 
 TEST_F(CrossoverTests, CrossoverTests_CorrectDisjointGenes) {
-    auto child = Genome(first, second);
-    ASSERT_EQ(child.getConnectionGenes()[5].historicalNumber, 8);
+    auto child = Genome(first, second, tracker);
+    ASSERT_EQ(child.getConnectionGenes()[5].innovation, 8);
 }
 
 TEST_F(CrossoverTests, CrossoverTests_CorrectExcessGenes) {
-    auto child = Genome(second, first);
+    auto child = Genome(second, first, tracker);
     ASSERT_EQ(child.getConnections().size(), 9);
 }
 
