@@ -3,13 +3,11 @@
 
 #include <glial/network/node.h>
 #include <glial/genome/synapse.h>
+#include <glial/genome/topology.h>
 #include <glial/genome/innovation_tracker.h>
 #include <glial/evolution_config.h>
 
-#include <optional>
 #include <unordered_map>
-#include <unordered_set>
-#include <deque>
 #include <memory>
 #include <algorithm>
 #include <utility>
@@ -18,7 +16,7 @@
 class Genome {
 public:
 
-    Genome(int inputNumber, int outputNumber);
+    Genome(int inputs, int outputs);
     // Constructor used for Crossover:
     Genome(Genome& fitterParent, Genome& otherParent, InnovationTracker& tracker,
            const CrossoverConfig& crossoverCfg, const MutationConfig& mutationCfg);
@@ -27,13 +25,7 @@ public:
     // Computing network
     std::vector<double> getOutput(const std::vector<double> &input);
 
-    inline static int hiddenNodeNumber = 1;
-    static int getNodeNumber() {return hiddenNodeNumber++;}
-
-    inline static int INodes;
-    inline static int ONodes;
-    static int getIONodes() {return INodes+ONodes;}
-    static void setIONodes(int inputs, int outputs) {INodes=inputs; ONodes=outputs;};
+    Topology topology() const { return topology_; }
 
     std::vector<Synapse>& getConnectionGenes() {std::sort(connectionGenes.begin(), connectionGenes.end(), compareInnovation); return connectionGenes;};
     void setupNewNode(int start, int end, double weight, InnovationTracker& tracker);
@@ -50,7 +42,7 @@ public:
     void runSetInputs(const std::vector<double> &inputs) {setInputs(inputs);}
     std::vector<std::shared_ptr<Node>>& getInputNodes() {return inputNodes;};
     std::vector<std::shared_ptr<Node>>& getOutputNodes() {return outputNodes;};
-    std::vector<int> runTopSort() {return topSort();};
+    std::vector<int> runTopSort() { return topologicalOrder(connectionGenes, topology_); };
 
 private:
     std::unordered_map<int, std::shared_ptr<Node>> nodes;
@@ -59,12 +51,11 @@ private:
     std::vector<std::shared_ptr<Node>> inputNodes;
     std::vector<std::shared_ptr<Node>> outputNodes;
 
+    Topology topology_;
+
 
     // Crossover functions
     static bool compareInnovation(Synapse& synapse1, Synapse& synapse2);
-
-    // Topological sort
-    std::vector<int> topSort();
 
     // Mutation functions
     void mutate(InnovationTracker& tracker, const MutationConfig& cfg); // Mutation wrapper

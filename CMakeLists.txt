@@ -10,6 +10,7 @@ find_package(Eigen3 REQUIRED)
 
 add_library(glial
     src/genome.cpp
+    src/genome/topology.cpp
     src/node.cpp
     src/utils.cpp
     # TODO: add src/AI_player.cpp src/AI_manager.cpp once decoupled from SFML

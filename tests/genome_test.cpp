@@ -157,6 +157,14 @@ class CrossoverTests : public ::testing::Test {
     Genome second;
     InnovationTracker tracker;
     EvolutionConfig config;
+    // Crossover tests check recombination only - no mutation on the child
+    MutationConfig noMutation{
+        .probAddNode = 0,
+        .probAddConnection = 0,
+        .probMutateWeight = 0,
+        .probEnableConnection = 0,
+        .probDisableConnection = 0,
+    };
 };
 
 TEST_F(CrossoverTests, CrossoverTest_CorrectNodeSorting) {
@@ -164,23 +172,23 @@ TEST_F(CrossoverTests, CrossoverTest_CorrectNodeSorting) {
 }
 
 TEST_F(CrossoverTests, CrossoverTests_CorrectChildLength) {
-    auto child = Genome(first, second, tracker, config.crossover, config.mutation);
+    auto child = Genome(first, second, tracker, config.crossover, noMutation);
     ASSERT_EQ(child.getConnections().size(), 6);
 }
 
 TEST_F(CrossoverTests, CrossoverTests_CorrectMatchingGenes) {
-    auto child = Genome(first, second, tracker, config.crossover, config.mutation);
+    auto child = Genome(first, second, tracker, config.crossover, noMutation);
     // ASSERT_FALSE(child.getConnectionGenes()[1].isEnabled);
-    ASSERT_TRUE(child.getConnections()[0]._weight == 0.5 || child.getConnections()[0]._weight == -0.5);
+    ASSERT_TRUE(child.getConnections()[0].weight == 0.5 || child.getConnections()[0].weight == -0.5);
 }
 
 TEST_F(CrossoverTests, CrossoverTests_CorrectDisjointGenes) {
-    auto child = Genome(first, second, tracker, config.crossover, config.mutation);
+    auto child = Genome(first, second, tracker, config.crossover, noMutation);
     ASSERT_EQ(child.getConnectionGenes()[5].innovation, 8);
 }
 
 TEST_F(CrossoverTests, CrossoverTests_CorrectExcessGenes) {
-    auto child = Genome(second, first, tracker, config.crossover, config.mutation);
+    auto child = Genome(second, first, tracker, config.crossover, noMutation);
     ASSERT_EQ(child.getConnections().size(), 9);
 }
 
@@ -555,11 +563,11 @@ TEST(TopSortTests, TopSortTests_Hard) {
     expectedOutput.push_back(2);
     expectedOutput.push_back(3);
     expectedOutput.push_back(4);
-    expectedOutput.push_back(7);
     expectedOutput.push_back(6);
-    expectedOutput.push_back(10);
-    expectedOutput.push_back(9);
+    expectedOutput.push_back(7);
     expectedOutput.push_back(8);
+    expectedOutput.push_back(9);
+    expectedOutput.push_back(10);
     expectedOutput.push_back(5);
 
     ASSERT_EQ(genome.runTopSort(), expectedOutput);
