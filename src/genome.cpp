@@ -3,43 +3,11 @@
 
 #include <cassert>
 
-Genome::Genome(int inputs, int outputs) {
-    nodes[0] = std::make_shared<Node>(NodeType::BIAS, 0);
-
-    for (int i = 1; i <= inputs; i++) {
-        auto newInputNode = std::make_shared<Node>(NodeType::INPUT, i);
-        inputNodes.push_back(newInputNode);
-        nodes[i] = newInputNode;
-    }
-    for (int i = 1; i <= outputs; i++) {
-        auto newOutputNode = std::make_shared<Node>(NodeType::OUTPUT, i+inputs);
-        outputNodes.push_back(newOutputNode);
-        nodes[i+inputs] = newOutputNode;
-    }
-    
-    topology_ = Topology(inputs, outputs);
-}
-
 Genome::Genome(Genome &fitterParent, Genome &otherParent, InnovationTracker& tracker,
                const CrossoverConfig& crossoverCfg, const MutationConfig& mutationCfg) {
-    // Insert bias Node
-    nodes[0] = std::make_shared<Node>(NodeType::BIAS, 0);
-
     topology_ = fitterParent.topology();
 
     assert(topology_ == otherParent.topology());
-
-    // Handle IO nodes
-    for (int i = 1; i <= topology_.inputs; i++) {
-        auto newInputNode = std::make_shared<Node>(NodeType::INPUT, i);
-        inputNodes.push_back(newInputNode);
-        nodes[i] = newInputNode;
-    }
-    for (int i = 1; i <= topology_.outputs; i++) {
-        auto newOutputNode = std::make_shared<Node>(NodeType::OUTPUT, i+topology_.inputs);
-        outputNodes.push_back(newOutputNode);
-        nodes[i+topology_.inputs] = newOutputNode;
-    }
 
     // Handle Crossover
     const auto fitGenes = fitterParent.getConnectionGenes();
@@ -78,49 +46,6 @@ Genome::Genome(Genome &fitterParent, Genome &otherParent, InnovationTracker& tra
 
     // Mutation
     mutate(tracker, mutationCfg);
-
-    // Prepares network for computation
-    inferNetwork();
-}
-
-
-std::vector<double> Genome::getOutput(const std::vector<double> &input) {
-    setInputs(input);
-    std::vector<double> output;
-    for (const auto& nodeGene : outputNodes) {
-        output.push_back(nodeGene->getOutput());
-    }
-    resetNetwork();
-    return output;
-}
-
-void Genome::setInputs(const std::vector<double> &input) const {
-    for (int i = 0; i < inputNodes.size(); i++) {
-        inputNodes[i]->setOutput(input[i]);
-    }
-}
-
-
-void Genome::resetNetwork() {
-    for (auto& [number, node] : nodes) {
-        node->reset();
-    }
-}
-
-void Genome::inferNetwork() {
-    // Go through connections, check if start and end exist(add if not), setup previous and weights
-    for (auto& synapse : connectionGenes) {
-        if (!synapse.isEnabled) continue;
-
-        if (!nodes.contains(synapse.start)) {
-            nodes.insert({synapse.start, std::make_shared<Node>(NodeType::HIDDEN, synapse.start)});
-        }
-        if (!nodes.contains(synapse.end)) {
-            nodes.insert({synapse.end, std::make_shared<Node>(NodeType::HIDDEN, synapse.end)});
-        }
-
-        nodes[synapse.end]->addPrevious(nodes[synapse.start], synapse.weight);
-    }
 }
 
 bool Genome::compareInnovation(Synapse& synapse1, Synapse& synapse2) {
@@ -168,10 +93,6 @@ double Genome::compareSimilarity(Genome &genome, const SpeciationConfig& cfg) {
 
     return output;
 }
-
-
-
-
 
 void Genome::mutateWeight(const MutationConfig& cfg) {
     if (utils::getRandom(0, 1) < cfg.probPerturbOverRandom) {
