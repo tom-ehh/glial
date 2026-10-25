@@ -17,6 +17,7 @@ add_library(glial
 add_library(glial::glial ALIAS glial)
 target_include_directories(glial PUBLIC include)
 target_compile_features(glial PUBLIC cxx_std_20)
+target_compile_options(glial PRIVATE -Wall -Wextra)
 
 if(GLIAL_BUILD_TESTS)
     enable_testing()

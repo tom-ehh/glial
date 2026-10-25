@@ -1,31 +1,29 @@
 #include <gtest/gtest.h>
 #include <glial/genome.h>
+#include <glial/genome/innovation_tracker.h>
 #include <glial/utils.h>
 
 #include <algorithm>
 #include <cmath>
 #include <set>
+#include <tuple>
 #include <utility>
 #include <vector>
 
 namespace {
     // Parents shared by the crossover and compare tests: same topology, matching/disjoint/excess genes
     Genome firstParent() {
-        Genome genome(3, 1);
         std::vector<Synapse> genes{{1, 4, 0.5, 1}, {5, 4, -1, 5}, {2, 4, 0.1, 2},
                                    {1, 5, 1, 8},   {3, 4, 0.3, 3}, {2, 5, 0.4, 4}};
         genes[2].disable();
-        for (auto& s : genes) genome.addConnection(s);
-        return genome;
+        return Genome({3, 1}, std::move(genes));
     }
 
     Genome secondParent() {
-        Genome genome(3, 1);
         std::vector<Synapse> genes{{1, 4, -0.5, 1}, {2, 4, -0.1, 2}, {3, 4, -0.3, 3}, {2, 5, -0.4, 4}, {5, 4, -2, 5},
                                    {5, 6, 1.7, 6},  {6, 4, -1.3, 7}, {3, 5, -0.2, 9}, {1, 6, -1.3, 10}};
         genes[1].disable();
-        for (auto& s : genes) genome.addConnection(s);
-        return genome;
+        return Genome({3, 1}, std::move(genes));
     }
 
     bool sameGene(const Synapse& a, const Synapse& b) {
@@ -61,37 +59,36 @@ protected:
 
     Genome first = firstParent();
     Genome second = secondParent();
-    InnovationTracker tracker;
-    CrossoverConfig crossover;
+    CrossoverConfig cfg;
 };
 
 TEST_F(CrossoverTests, SortsGenesByInnovation) {
-    EXPECT_EQ(first.getConnectionGenes()[5].innovation, 8);
+    EXPECT_EQ(first.genes()[5].innovation, 8);
 }
 
 TEST_F(CrossoverTests, ChildTakesFitterParentsLength) {
-    EXPECT_EQ(Genome(first, second, tracker, crossover, noMutation).getConnections().size(), 6u);
-    EXPECT_EQ(Genome(second, first, tracker, crossover, noMutation).getConnections().size(), 9u);
+    EXPECT_EQ(crossover(first, second, cfg).genes().size(), 6u);
+    EXPECT_EQ(crossover(second, first, cfg).genes().size(), 9u);
 }
 
 TEST_F(CrossoverTests, MatchingGenesComeFromEitherParent) {
     for (unsigned s = 0; s < 50; ++s) {
         utils::seed(s);
-        const auto child = Genome(first, second, tracker, crossover, noMutation).getConnections();
+        const auto child = crossover(first, second, cfg).genes();
 
         for (std::size_t i = 0; i < 5; ++i) { // innovations 1..5 match
             const double w = child[i].weight;
-            EXPECT_TRUE(w == first.getConnectionGenes()[i].weight || w == second.getConnectionGenes()[i].weight)
+            EXPECT_TRUE(w == first.genes()[i].weight || w == second.genes()[i].weight)
                 << "gene " << i << ", seed " << s;
         }
     }
 }
 
 TEST_F(CrossoverTests, DisjointAndExcessFromFitterParentOnly) {
-    const auto child = Genome(first, second, tracker, crossover, noMutation).getConnections();
+    const auto child = crossover(first, second, cfg).genes();
     EXPECT_EQ(child[5].innovation, 8);
 
-    const auto swapped = Genome(second, first, tracker, crossover, noMutation).getConnections();
+    const auto swapped = crossover(second, first, cfg).genes();
     std::vector<int> innovations;
     for (const auto& s : swapped) innovations.push_back(s.innovation);
     EXPECT_EQ(innovations, (std::vector<int>{1, 2, 3, 4, 5, 6, 7, 9, 10}));
@@ -100,17 +97,20 @@ TEST_F(CrossoverTests, DisjointAndExcessFromFitterParentOnly) {
 TEST_F(CrossoverTests, DisabledInBothParentsStaysDisabled) {
     for (unsigned s = 0; s < 20; ++s) {
         utils::seed(s);
-        EXPECT_FALSE(Genome(first, second, tracker, crossover, noMutation).getConnections()[1].isEnabled);
+        EXPECT_FALSE(crossover(first, second, cfg).genes()[1].isEnabled);
     }
 }
 
 TEST_F(CrossoverTests, SameSeedSameChild) {
-    utils::seed(7);
-    const auto a = Genome(first, second, tracker, crossover, MutationConfig{}).getConnections();
-    utils::seed(7);
-    const auto b = Genome(first, second, tracker, crossover, MutationConfig{}).getConnections();
+    auto reproduce = [this] {
+        utils::seed(7);
+        InnovationTracker tracker;
+        auto child = crossover(first, second, cfg);
+        child.mutate(tracker, MutationConfig{});
+        return child.genes();
+    };
 
-    EXPECT_TRUE(sameGenes(a, b));
+    EXPECT_TRUE(sameGenes(reproduce(), reproduce()));
 }
 
 // Compatibility distance
@@ -124,41 +124,50 @@ protected:
 
 TEST_F(CompareTests, KnownDistance) {
     // 3 disjoint + 2 excess (N = 1, under minGenesToNormalize) + 0.4 * mean weight diff (3.6 / 5)
-    EXPECT_EQ(std::round(first.compareSimilarity(second, speciation) * 1000), 5288);
+    EXPECT_EQ(std::round(first.distance(second, speciation) * 1000), 5288);
 }
 
 TEST_F(CompareTests, Symmetric) {
-    EXPECT_EQ(first.compareSimilarity(second, speciation), second.compareSimilarity(first, speciation));
+    EXPECT_EQ(first.distance(second, speciation), second.distance(first, speciation));
 }
 
 TEST_F(CompareTests, ZeroToItself) {
-    EXPECT_EQ(first.compareSimilarity(first, speciation), 0);
+    EXPECT_EQ(first.distance(first, speciation), 0);
+}
+
+TEST_F(CompareTests, NoMatchingGenesHasNoWeightTerm) {
+    const Genome a({2, 1}, {{1, 3, 0.5, 1}});
+    const Genome b({2, 1}, {{2, 3, -0.5, 2}});
+
+    // 1 disjoint + 1 excess, N = 1; no matching genes, so no weight difference term
+    EXPECT_EQ(a.distance(b, speciation), 2.0);
 }
 
 TEST_F(CompareTests, EmptyGenomesAreIdentical) {
     Genome a(5, 1), b(5, 1);
-    EXPECT_EQ(a.compareSimilarity(b, speciation), 0);
+    EXPECT_EQ(a.distance(b, speciation), 0);
 }
 
 // Mutations: one kind at a time, checked by invariants over many seeds
 
 class MutationTests : public ::testing::Test {
 protected:
-    // The old "harder" genome: 4 -> 1, hidden 6..9.
-    // Hidden IDs are hand-written, so mark them as issued or newNodeId() would hand out 6 again.
+    // The old "harder" genome: 4 -> 1, hidden 6..9, built as if the tracker had produced it:
+    // node IDs 6..9 are marked as issued (or newNodeId() would hand out 6 again), and innovations come
+    // from the tracker, so the ones mutations add are newer and sort after the existing genes.
     Genome makeGenome(InnovationTracker& tracker) {
-        for (int id = 6; id <= 9; ++id) tracker.newNodeId(Topology{4, 1});
-        return makeGenome();
-    }
+        const Topology topology{4, 1};
+        for (int id = 6; id <= 9; ++id) tracker.newNodeId(topology);
 
-    Genome makeGenome() {
-        Genome genome(4, 1);
-        std::vector<Synapse> genes{
-            {1, 6, 0.5, 1}, {2, 6, 0.1, 2}, {6, 9, 0.4, 3}, {2, 9, 0.3, 4}, {3, 7, 1, 5},
-            {4, 8, -2, 6},  {7, 5, -1, 7},  {8, 9, 3, 8},   {9, 5, 2, 9},
+        const std::vector<std::tuple<int, int, double>> edges{
+            {1, 6, 0.5}, {2, 6, 0.1}, {6, 9, 0.4}, {2, 9, 0.3}, {3, 7, 1},
+            {4, 8, -2},  {7, 5, -1},  {8, 9, 3},   {9, 5, 2},
         };
-        for (auto& s : genes) genome.addConnection(s);
-        return genome;
+        std::vector<Synapse> genes;
+        for (const auto& [start, end, weight] : edges) {
+            genes.emplace_back(start, end, weight, tracker.innovationFor({start, end}));
+        }
+        return Genome(topology, std::move(genes));
     }
 
     static constexpr unsigned seeds = 100;
@@ -169,10 +178,10 @@ TEST_F(MutationTests, AddNodeSplitsAnEnabledConnection) {
         utils::seed(s);
         InnovationTracker tracker;
         auto genome = makeGenome(tracker);
-        const auto before = genome.getConnections();
+        const auto before = genome.genes();
 
-        genome.runMutate(tracker, only(&MutationConfig::probAddNode));
-        const auto& after = genome.getConnections();
+        genome.mutate(tracker, only(&MutationConfig::probAddNode));
+        const auto& after = genome.genes();
         ASSERT_EQ(after.size(), before.size() + 2) << "seed " << s;
 
         // Exactly one old gene got disabled, and it was enabled and not from the bias
@@ -202,14 +211,12 @@ TEST_F(MutationTests, AddNodeSplitsAnEnabledConnection) {
 
 TEST_F(MutationTests, AddNodeIgnoresBiasConnections) {
     InnovationTracker tracker;
-    Genome genome(1, 1);
-    Synapse fromBias(Topology::bias, 2, 0.5, 1);
-    genome.addConnection(fromBias);
+    Genome genome({1, 1}, {{Topology::bias, 2, 0.5, 1}});
 
-    genome.runMutate(tracker, only(&MutationConfig::probAddNode));
+    genome.mutate(tracker, only(&MutationConfig::probAddNode));
 
-    ASSERT_EQ(genome.getConnections().size(), 1u);
-    EXPECT_TRUE(genome.getConnections()[0].isEnabled);
+    ASSERT_EQ(genome.genes().size(), 1u);
+    EXPECT_TRUE(genome.genes()[0].isEnabled);
 }
 
 TEST_F(MutationTests, AddConnectionKeepsGenomeValid) {
@@ -220,17 +227,17 @@ TEST_F(MutationTests, AddConnectionKeepsGenomeValid) {
         const auto topology = genome.topology();
 
         for (int round = 0; round < 30; ++round) {
-            genome.runMutate(tracker, only(&MutationConfig::probAddConnection));
+            genome.mutate(tracker, only(&MutationConfig::probAddConnection));
         }
 
         std::set<std::pair<int, int>> pairs;
-        for (const auto& g : genome.getConnections()) {
+        for (const auto& g : genome.genes()) {
             EXPECT_TRUE(pairs.insert({g.start, g.end}).second) << "duplicate connection, seed " << s;
             EXPECT_FALSE(topology.isOutput(g.start)) << "seed " << s;
             EXPECT_FALSE(topology.isInput(g.end) || topology.isBias(g.end)) << "seed " << s;
         }
-        EXPECT_FALSE(genome.getConnections().empty()) << "seed " << s;
-        EXPECT_NO_THROW(topologicalOrder(genome.getConnections(), topology));
+        EXPECT_FALSE(genome.genes().empty()) << "seed " << s;
+        EXPECT_NO_THROW(topologicalOrder(genome.genes(), topology));
     }
 }
 
@@ -238,11 +245,11 @@ TEST_F(MutationTests, MutateWeightChangesOneWeightOnly) {
     for (unsigned s = 0; s < seeds; ++s) {
         utils::seed(s);
         InnovationTracker tracker;
-        auto genome = makeGenome();
-        const auto before = genome.getConnections();
+        auto genome = makeGenome(tracker);
+        const auto before = genome.genes();
 
-        genome.runMutate(tracker, only(&MutationConfig::probMutateWeight));
-        const auto& after = genome.getConnections();
+        genome.mutate(tracker, only(&MutationConfig::probMutateWeight));
+        const auto& after = genome.genes();
         ASSERT_EQ(after.size(), before.size());
 
         int changed = 0;
@@ -263,11 +270,11 @@ TEST_F(MutationTests, RandomWeightStaysInRange) {
     for (unsigned s = 0; s < seeds; ++s) {
         utils::seed(s);
         InnovationTracker tracker;
-        auto genome = makeGenome();
-        const auto before = genome.getConnections();
-        genome.runMutate(tracker, cfg);
+        auto genome = makeGenome(tracker);
+        const auto before = genome.genes();
+        genome.mutate(tracker, cfg);
 
-        const auto& after = genome.getConnections();
+        const auto& after = genome.genes();
         for (std::size_t i = 0; i < before.size(); ++i) {
             if (after[i].weight == before[i].weight) continue;
             EXPECT_GE(after[i].weight, cfg.weightMin) << "seed " << s;
@@ -280,15 +287,15 @@ TEST_F(MutationTests, DisableThenEnableFlipOneGene) {
     for (unsigned s = 0; s < seeds; ++s) {
         utils::seed(s);
         InnovationTracker tracker;
-        auto genome = makeGenome();
+        auto genome = makeGenome(tracker);
 
-        genome.runMutate(tracker, only(&MutationConfig::probDisableConnection));
+        genome.mutate(tracker, only(&MutationConfig::probDisableConnection));
         int disabledCount = 0;
-        for (const auto& g : genome.getConnections()) disabledCount += !g.isEnabled;
+        for (const auto& g : genome.genes()) disabledCount += !g.isEnabled;
         EXPECT_EQ(disabledCount, 1) << "seed " << s;
 
-        genome.runMutate(tracker, only(&MutationConfig::probEnableConnection));
-        for (const auto& g : genome.getConnections()) EXPECT_TRUE(g.isEnabled) << "seed " << s;
+        genome.mutate(tracker, only(&MutationConfig::probEnableConnection));
+        for (const auto& g : genome.genes()) EXPECT_TRUE(g.isEnabled) << "seed " << s;
     }
 }
 
@@ -297,8 +304,8 @@ TEST_F(MutationTests, SameSeedSameMutations) {
         utils::seed(s);
         InnovationTracker tracker;
         auto genome = makeGenome(tracker);
-        for (int round = 0; round < 50; ++round) genome.runMutate(tracker, MutationConfig{});
-        return genome.getConnections();
+        for (int round = 0; round < 50; ++round) genome.mutate(tracker, MutationConfig{});
+        return genome.genes();
     };
 
     EXPECT_TRUE(sameGenes(evolve(42), evolve(42)));

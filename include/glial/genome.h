@@ -1,58 +1,46 @@
 #ifndef GENOME_H
 #define GENOME_H
 
+#include <glial/evolution_config.h>
 #include <glial/genome/synapse.h>
 #include <glial/genome/topology.h>
-#include <glial/genome/innovation_tracker.h>
-#include <glial/evolution_config.h>
 
-#include <algorithm>
 #include <vector>
 
+class InnovationTracker;
 
 class Genome {
-public:
-
+  public:
     Genome(int inputs, int outputs) : topology_(inputs, outputs) {}
-    // Constructor used for Crossover:
-    Genome(Genome& fitterParent, Genome& otherParent, InnovationTracker& tracker,
-           const CrossoverConfig& crossoverCfg, const MutationConfig& mutationCfg);
-    ~Genome() = default;
+    Genome(Topology topology, std::vector<Synapse> genes);
 
     Topology topology() const { return topology_; }
 
-    std::vector<Synapse>& getConnectionGenes() {std::sort(connectionGenes.begin(), connectionGenes.end(), compareInnovation); return connectionGenes;};
-    void setupNewNode(int start, int end, double weight, InnovationTracker& tracker);
+    const std::vector<Synapse>& genes() const { return genes_; }
 
-    double compareSimilarity(Genome& genome, const SpeciationConfig& cfg);
+    double distance(const Genome& other, const SpeciationConfig& cfg) const;
+    void mutate(InnovationTracker& tracker, const MutationConfig& cfg);
 
-    void runMutate(InnovationTracker& tracker, const MutationConfig& cfg) {mutate(tracker, cfg);};
-
-    // Functions for testing
-    void addConnection(Synapse& synapse) {connectionGenes.push_back(synapse);};
-    std::vector<Synapse>& getConnections() {return connectionGenes;};
-    std::vector<int> runTopSort() { return topologicalOrder(connectionGenes, topology_); };
-
-private:
-    std::vector<Synapse> connectionGenes;
+  private:
+    std::vector<Synapse> genes_;
 
     Topology topology_;
 
-    // Crossover functions
-    static bool compareInnovation(Synapse& synapse1, Synapse& synapse2);
+    void addGene(int start, int end, double weight, InnovationTracker& tracker);
 
     // Mutation functions
-    void mutate(InnovationTracker& tracker, const MutationConfig& cfg); // Mutation wrapper
     void mutateConnection(InnovationTracker& tracker, const MutationConfig& cfg); // Add connection
     void mutateNode(InnovationTracker& tracker); // Add node in existing connection
-    // mutateEnabled handled by crossover constructor
     void mutateWeight(const MutationConfig& cfg);
-    void perturbWeight(const MutationConfig& cfg); // Multiply by a random factor in [cfg.perturbMin, cfg.perturbMax]
+    // Multiply by a random factor in [cfg.perturbMin, cfg.perturbMax]
+    void perturbWeight(const MutationConfig& cfg); 
     void randomWeight(const MutationConfig& cfg); // New weight in [cfg.weightMin, cfg.weightMax]
     void enableConnection();
     void disableConnection();
 };
 
+// Child of two parents with the same topology: matching genes come from either parent at random,
+// disjoint and excess genes only from the fitter one. Mutating the child is up to the caller.
+Genome crossover(const Genome& fitter, const Genome& other, const CrossoverConfig& cfg);
 
-
-#endif //GENOME_H
+#endif // GENOME_H
