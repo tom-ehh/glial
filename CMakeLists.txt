@@ -18,12 +18,15 @@ add_library(glial::glial ALIAS glial)
 target_include_directories(glial PUBLIC include)
 target_compile_features(glial PUBLIC cxx_std_20)
 
-# TODO: migrate tests and renable them
-# if(GLIAL_BUILD_TESTS)
-#     enable_testing()
-#     find_package(GTest REQUIRED)
-#     add_executable(glial_tests /* ... */)
-#     target_link_libraries(glial_tests PRIVATE glial::glial GTest::gtest_main)
-#     include(GoogleTest)
-#     gtest_discover_tests(glial_tests)
-# endif()
+if(GLIAL_BUILD_TESTS)
+    enable_testing()
+    find_package(GTest REQUIRED)
+    add_executable(glial_tests
+        tests/network_test.cpp
+        tests/genome_test.cpp
+        tests/topology_test.cpp
+    )
+    target_link_libraries(glial_tests PRIVATE glial::glial GTest::gtest_main)
+    include(GoogleTest)
+    gtest_discover_tests(glial_tests)
+endif()
