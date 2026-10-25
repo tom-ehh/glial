@@ -3,9 +3,15 @@
 
 #include <cstddef>
 #include <functional>
+#include <random>
 
 namespace utils {
-    double getRandom(float min, float max);
+    // Shared engine behind every random draw; not thread-safe
+    std::mt19937& rng();
+    void seed(std::mt19937::result_type s);
+
+    double getRandom(double min, double max); // uniform in [min, max)
+    std::size_t randomIndex(std::size_t n);   // uniform in [0, n), n > 0
 
     struct PairHash {
         std::size_t operator()(const std::pair<int, int>& p) const {

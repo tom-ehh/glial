@@ -19,7 +19,7 @@ Genome::Genome(Genome &fitterParent, Genome &otherParent, InnovationTracker& tra
         // Matching pair(handle mutateEnabled)
         if (fitGenes[i].innovation == otherGenes[j].innovation) {
             // Choose random version
-            if (static_cast<int>(utils::getRandom(0,2)) == 1)
+            if (utils::randomIndex(2) == 1)
                 connectionGenes.push_back(fitGenes[i]);
             else connectionGenes.push_back(otherGenes[j]);
 
@@ -102,13 +102,13 @@ void Genome::mutateWeight(const MutationConfig& cfg) {
 }
 
 void Genome::randomWeight(const MutationConfig& cfg) {
-    const auto id = static_cast<int>(utils::getRandom(0,connectionGenes.size()));
+    const auto id = utils::randomIndex(connectionGenes.size());
 
     connectionGenes[id].weight = utils::getRandom(cfg.weightMin, cfg.weightMax);
 }
 
 void Genome::perturbWeight(const MutationConfig& cfg) {
-    const auto id = static_cast<int>(utils::getRandom(0,connectionGenes.size()));
+    const auto id = utils::randomIndex(connectionGenes.size());
 
     auto &synapse = connectionGenes[id];
     auto mult = utils::getRandom(cfg.perturbMin, cfg.perturbMax);
@@ -127,7 +127,7 @@ void Genome::mutateNode(InnovationTracker& tracker) {
 
     if (viableConnections.empty()) {return;}
 
-    const auto synapseId = static_cast<int>(utils::getRandom(0,viableConnections.size()));
+    const auto synapseId = utils::randomIndex(viableConnections.size());
 
     const auto start = viableConnections[synapseId]->start;
     const auto end = viableConnections[synapseId]->end;
@@ -150,11 +150,11 @@ void Genome::setupNewNode(int start, int end, double weight, InnovationTracker& 
 void Genome::mutateConnection(InnovationTracker& tracker, const MutationConfig& cfg) {
     auto sortedNodes = topologicalOrder(connectionGenes, topology_);
 
-    const int startPos = static_cast<int>(utils::getRandom(0,sortedNodes.size()));
+    const int startPos = static_cast<int>(utils::randomIndex(sortedNodes.size()));
 
     if (topology_.isOutput(sortedNodes[startPos]) || startPos >= sortedNodes.size() - 1) return;
 
-    const int endPos = static_cast<int>(utils::getRandom(startPos+1,sortedNodes.size()));
+    const int endPos = startPos + 1 + static_cast<int>(utils::randomIndex(sortedNodes.size() - startPos - 1));
 
     if (topology_.isInput(sortedNodes[endPos]) || topology_.isBias(sortedNodes[endPos])) return;
 
@@ -187,7 +187,7 @@ void Genome::enableConnection() {
 
     if (disabledConnections.empty()) {return;}
 
-    auto connectionToDisable = static_cast<int>(utils::getRandom(0,disabledConnections.size()));
+    auto connectionToDisable = utils::randomIndex(disabledConnections.size());
     disabledConnections[connectionToDisable]->enable();
 }
 
@@ -200,7 +200,7 @@ void Genome::disableConnection() {
 
     if (enabledConnections.empty()) {return;}
 
-    auto connectionToDisable = static_cast<int>(utils::getRandom(0,enabledConnections.size()));
+    auto connectionToDisable = utils::randomIndex(enabledConnections.size());
     enabledConnections[connectionToDisable]->disable();
 }
 

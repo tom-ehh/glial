@@ -19,48 +19,52 @@ namespace {
                                   const IncomingMap& incoming, const Topology& topology);
 }
 
-Network::Network(const std::vector<Synapse>& genotype, const Topology& topology) : topology_(topology) {
+CompiledNetwork compile(const std::vector<Synapse>& genotype, const Topology& topology) {
     const auto orderedNodeIds = topologicalOrder(genotype, topology);
 
     const auto indexMap = denseIndex(orderedNodeIds, topology);
     const auto incoming = incomingEdges(genotype, indexMap);
-    order_ = computeOrder(orderedNodeIds, indexMap, incoming, topology);
 
-    // order_[k]'s incoming edges live in src_/weight_ at [edgeBegin_[k], edgeBegin_[k+1])
-    for (const auto nodeIndex : order_) {
-        edgeBegin_.push_back(static_cast<int>(src_.size()));
+    CompiledNetwork net;
+    net.topology = topology;
+    net.nodeCount = static_cast<int>(indexMap.size());
+    net.order = computeOrder(orderedNodeIds, indexMap, incoming, topology);
+
+    for (const auto nodeIndex : net.order) {
+        net.edgeBegin.push_back(static_cast<int>(net.src.size()));
 
         for (const auto [start, weight] : incoming.at(nodeIndex)) {
-            src_.push_back(start);
-            weight_.push_back(weight);
+            net.src.push_back(start);
+            net.weight.push_back(weight);
         }
     }
-    edgeBegin_.push_back(static_cast<int>(src_.size()));
-    nodeCount_ = static_cast<int>(indexMap.size());
+    net.edgeBegin.push_back(static_cast<int>(net.src.size()));
+
+    return net;
 }
 
 std::vector<double> Network::run(const std::vector<double>& inputs) const {
-    std::vector<double> values(nodeCount_); // values is [bias, *inputs, *outputs, *hidden], because of how denseIndex works
+    std::vector<double> values(net_.nodeCount);
 
-    if (inputs.size() != static_cast<std::size_t>(topology_.inputs)) {
-        throw std::invalid_argument("Network::run: expected " + std::to_string(topology_.inputs) +
+    if (inputs.size() != static_cast<std::size_t>(net_.topology.inputs)) {
+        throw std::invalid_argument("Network::run: expected " + std::to_string(net_.topology.inputs) +
                                     " inputs, got " + std::to_string(inputs.size()));
     }
 
     values[Topology::bias] = 1;
     std::ranges::copy(inputs, values.begin() + 1);
 
-    for (std::size_t i = 0; i < order_.size(); ++i) {
-        int outIndex = order_[i];
+    for (std::size_t i = 0; i < net_.order.size(); ++i) {
+        int outIndex = net_.order[i];
         double sum{};
-        for (int j = edgeBegin_[i]; j < edgeBegin_[i+1]; ++j) {
-            sum += weight_[j] * values[src_[j]];
+        for (int j = net_.edgeBegin[i]; j < net_.edgeBegin[i+1]; ++j) {
+            sum += net_.weight[j] * values[net_.src[j]];
         }
         values[outIndex] = 1.0 / (1.0 + std::exp(-sum));
     }
 
-    const auto first = values.begin() + topology_.inputs + 1;   // first output slot
-    return std::vector<double>(first, first + topology_.outputs);
+    const auto first = values.begin() + net_.topology.inputs + 1;
+    return std::vector<double>(first, first + net_.topology.outputs);
 }
 
 namespace {
