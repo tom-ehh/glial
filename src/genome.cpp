@@ -1,328 +1,236 @@
 #include <glial/genome.h>
-#include <random>
+#include <glial/genome/innovation_tracker.h>
 #include <glial/utils.h>
 
-#include <iostream>
+#include <algorithm>
+#include <cassert>
+#include <cmath>
+#include <utility>
 
-Genome::Genome(int inputNumber, int outputNumber) {
-    nodes[0] = std::make_shared<Node>(NodeType::BIAS, 0);
-
-    for (int i = 1; i <= inputNumber; i++) {
-        auto newInputNode = std::make_shared<Node>(NodeType::INPUT, i);
-        inputNodes.push_back(newInputNode);
-        nodes[i] = newInputNode;
-    }
-    for (int i = 1; i <= outputNumber; i++) {
-        auto newOutputNode = std::make_shared<Node>(NodeType::OUTPUT, i+inputNumber);
-        outputNodes.push_back(newOutputNode);
-        nodes[i+inputNumber] = newOutputNode;
-    }
-    setIONodes(inputNumber, outputNumber);
+Genome::Genome(Topology topology, std::vector<Synapse> genes)
+    : genes_(std::move(genes)), topology_(topology) {
+    std::ranges::sort(genes_, {}, &Synapse::innovation);
 }
 
-Genome::Genome(Genome &fitterParent, Genome &otherParent) {
-    // Insert bias Node
-    nodes[0] = std::make_shared<Node>(NodeType::BIAS, 0);
+Genome crossover(const Genome& fitter, const Genome& other, const CrossoverConfig& cfg) {
+    assert(fitter.topology() == other.topology());
 
-    // Handle IO nodes
-    for (int i = 1; i <= INodes; i++) {
-        auto newInputNode = std::make_shared<Node>(NodeType::INPUT, i);
-        inputNodes.push_back(newInputNode);
-        nodes[i] = newInputNode;
-    }
-    for (int i = 1; i <= ONodes; i++) {
-        auto newOutputNode = std::make_shared<Node>(NodeType::OUTPUT, i+INodes);
-        outputNodes.push_back(newOutputNode);
-        nodes[i+INodes] = newOutputNode;
-    }
+    const auto& fitGenes = fitter.genes();
+    const auto& otherGenes = other.genes();
+    std::vector<Synapse> childGenes;
 
-    // Handle Crossover
-    const auto fitGenes = fitterParent.getConnectionGenes();
-    const auto otherGenes = otherParent.getConnectionGenes();
-
-    int i = 0, j = 0;
+    std::size_t i = 0, j = 0;
 
     while (i < fitGenes.size() && j < otherGenes.size()) {
-        // Matching pair(handle mutateEnabled)
-        if (fitGenes[i].historicalNumber == otherGenes[j].historicalNumber) {
-            // Choose random version
-            if (static_cast<int>(utils::getRandom(0,2)) == 1)
-                connectionGenes.push_back(fitGenes[i]);
-            else connectionGenes.push_back(otherGenes[j]);
+        // Matching pair: take either version
+        if (fitGenes[i].innovation == otherGenes[j].innovation) {
+            childGenes.push_back(utils::randomIndex(2) == 1 ? fitGenes[i] : otherGenes[j]);
 
-            // Handle mutation("if disabled in either parent, 75% it is disabled")
+            // "If disabled in either parent, with `probInheritDisabled` it is disabled"
             if (!fitGenes[i].isEnabled || !otherGenes[j].isEnabled) {
-                constexpr double probMutDis = 0.75;
-                if (utils::getRandom(0,1) < probMutDis) {connectionGenes.back().disable();}
+                if (utils::getRandom(0, 1) < cfg.probInheritDisabled) childGenes.back().disable();
             }
-            i++; j++;
+            i++;
+            j++;
         }
         // Disjoint in fitter parent
-        else if (fitGenes[i].historicalNumber < otherGenes[j].historicalNumber) {
-            connectionGenes.push_back(fitGenes[i]);
+        else if (fitGenes[i].innovation < otherGenes[j].innovation) {
+            childGenes.push_back(fitGenes[i]);
             i++;
         }
         // Disjoint in other parent
-        else j++;
+        else
+            j++;
     }
 
-    // Handles excess genes in fitter parent
-    while (i < fitGenes.size()) {
-        connectionGenes.push_back(fitGenes.at(i));
-        i++;
-    }
+    // Excess genes in fitter parent
+    childGenes.insert(childGenes.end(), fitGenes.begin() + static_cast<std::ptrdiff_t>(i), fitGenes.end());
 
-    // Mutation
-    mutate();
-
-    // Prepares network for computation
-    inferNetwork();
+    return Genome(fitter.topology(), std::move(childGenes));
 }
 
-
-std::vector<double> Genome::getOutput(const std::vector<double> &input) {
-    setInputs(input);
-    std::vector<double> output;
-    for (const auto& nodeGene : outputNodes) {
-        output.push_back(nodeGene->getOutput());
-    }
-    resetNetwork();
-    return output;
-}
-
-void Genome::setInputs(const std::vector<double> &input) const {
-    for (int i = 0; i < inputNodes.size(); i++) {
-        inputNodes[i]->setOutput(input[i]);
-    }
-}
-
-
-void Genome::resetNetwork() {
-    for (auto& [number, node] : nodes) {
-        node->reset();
-    }
-}
-
-void Genome::inferNetwork() {
-    // Go through connections, check if start and end exist(add if not), setup previous and weights
-    for (auto& synapse : connectionGenes) {
-        if (!synapse.isEnabled) continue;
-
-        if (!nodes.contains(synapse._start)) {
-            nodes.insert({synapse._start, std::make_shared<Node>(NodeType::HIDDEN, synapse._start)});
-        }
-        if (!nodes.contains(synapse._end)) {
-            nodes.insert({synapse._end, std::make_shared<Node>(NodeType::HIDDEN, synapse._end)});
-        }
-
-        nodes[synapse._end]->addPrevious(nodes[synapse._start], synapse._weight);
-    }
-}
-
-bool Genome::compareHistorical(Synapse& synapse1, Synapse& synapse2) {
-    return synapse1.historicalNumber < synapse2.historicalNumber;
-}
-
-double Genome::compareSimilarity(Genome &genome) {
-    const auto selfGenome = getConnectionGenes();
-    const auto otherGenome = genome.getConnectionGenes();
-
-
+double Genome::distance(const Genome& other, const SpeciationConfig& cfg) const {
+    const auto& selfGenome = genes();
+    const auto& otherGenome = other.genes();
 
     // Genomes without connections are always the same(edge case)
-    if (selfGenome.size() == 0 && otherGenome.size() == 0) {return 0;}
+    if (selfGenome.size() == 0 && otherGenome.size() == 0) {
+        return 0;
+    }
 
     int excess = 0, disjoint = 0, equal = 0;
     double weightDifference = 0.0;
 
-
     auto N = static_cast<int>(std::max(selfGenome.size(), otherGenome.size()));
 
-    if (N < 20) N = 1;
+    if (N < cfg.minGenesToNormalize) N = 1;
 
-    int i = 0, j = 0;
+    std::size_t i = 0, j = 0;
 
     while (i < selfGenome.size() && j < otherGenome.size()) {
-        if (selfGenome[i].historicalNumber == otherGenome[j].historicalNumber) {
-            weightDifference += std::abs(selfGenome[i]._weight - otherGenome[j]._weight);
-            i++; j++; equal++;
+        if (selfGenome[i].innovation == otherGenome[j].innovation) {
+            weightDifference += std::abs(selfGenome[i].weight - otherGenome[j].weight);
+            i++;
+            j++;
+            equal++;
             continue;
         }
-        if (selfGenome[i].historicalNumber < otherGenome[j].historicalNumber) i++;
-        else {j++;}
+        if (selfGenome[i].innovation < otherGenome[j].innovation)
+            i++;
+        else {
+            j++;
+        }
         disjoint++;
     }
 
-    while (i < selfGenome.size()) {excess++; i++;};
-    while (j < otherGenome.size()) {excess++; j++;}
+    while (i < selfGenome.size()) {
+        excess++;
+        i++;
+    }
+    while (j < otherGenome.size()) {
+        excess++;
+        j++;
+    }
 
-    auto output = c1*excess/N+c2*disjoint/N;
+    auto output = cfg.excessCoeff * excess / N + cfg.disjointCoeff * disjoint / N;
 
-    if (std::min(selfGenome.size(), otherGenome.size()) > 0) {
-        output += c3*weightDifference/equal;
+    if (equal > 0) {
+        output += cfg.weightDiffCoeff * weightDifference / equal;
     }
 
     return output;
 }
 
-
-
-
-
-void Genome::mutateWeight() {
-    constexpr double perturbeOverRandom = 0.9;
-
-    if (utils::getRandom(0, 1) < perturbeOverRandom) {
-        perturbeWeight();
-    }
-    else randomWeight();
+void Genome::mutateWeight(const MutationConfig& cfg) {
+    if (utils::getRandom(0, 1) < cfg.probPerturbOverRandom) {
+        perturbWeight(cfg);
+    } else
+        randomWeight(cfg);
 }
 
-void Genome::randomWeight() {
-    const auto id = static_cast<int>(utils::getRandom(0,connectionGenes.size()));
-    connectionGenes[id].changeWeight(utils::getRandom());
+void Genome::randomWeight(const MutationConfig& cfg) {
+    const auto id = utils::randomIndex(genes_.size());
+
+    genes_[id].weight = utils::getRandom(cfg.weightMin, cfg.weightMax);
 }
 
-void Genome::perturbeWeight() {
-    const auto id = static_cast<int>(utils::getRandom(0,connectionGenes.size()));
-    connectionGenes[id].perturbeWeight(utils::getRandom(0,2));
+void Genome::perturbWeight(const MutationConfig& cfg) {
+    const auto id = utils::randomIndex(genes_.size());
+
+    auto& synapse = genes_[id];
+    auto mult = utils::getRandom(cfg.perturbMin, cfg.perturbMax);
+
+    synapse.weight *= mult;
 }
 
-void Genome::mutateNode() {
+void Genome::mutateNode(InnovationTracker& tracker) {
     // Create a vector of viable connections
     std::vector<Synapse*> viableConnections;
 
-    for (auto& synapse : connectionGenes) {
-        if (synapse.isEnabled && synapse._start != 0)
-            viableConnections.push_back(&synapse);
+    for (auto& synapse : genes_) {
+        if (synapse.isEnabled && synapse.start != Topology::bias) viableConnections.push_back(&synapse);
     }
 
-    if (viableConnections.empty()) {return;}
+    if (viableConnections.empty()) {
+        return;
+    }
 
-    const auto synapseId = static_cast<int>(utils::getRandom(0,viableConnections.size()));
+    const auto synapseId = utils::randomIndex(viableConnections.size());
 
-    const auto start = viableConnections[synapseId]->_start;
-    const auto end = viableConnections[synapseId]->_end;
-    const auto weight = viableConnections[synapseId]->_weight;
+    const auto start = viableConnections[synapseId]->start;
+    const auto end = viableConnections[synapseId]->end;
+    const auto weight = viableConnections[synapseId]->weight;
     viableConnections[synapseId]->disable();
 
-    const int newNodeNumber = getNodeNumber() + getIONodes();
+    const int newNodeNumber = tracker.newNodeId(topology_);
 
-    setupNewNode(start, newNodeNumber, 1);
-    setupNewNode(newNodeNumber, end, weight);
+    addGene(start, newNodeNumber, 1, tracker);
+    addGene(newNodeNumber, end, weight, tracker);
 }
 
-void Genome::setupNewNode(int start, int end, double weight) {
-    auto historicalNumber = getInnovation();
-    connectionGenes.emplace_back(start, end, weight, historicalNumber);
-    synapseMap[std::pair(start,end)] = historicalNumber;
+void Genome::addGene(int start, int end, double weight, InnovationTracker& tracker) {
+    auto pair = std::make_pair(start, end);
+    int innovation = tracker.innovationFor(pair);
+
+    genes_.emplace_back(start, end, weight, innovation);
 }
 
-void Genome::mutateConnection() {
-    auto sortedNodes = topSort();
+void Genome::mutateConnection(InnovationTracker& tracker, const MutationConfig& cfg) {
+    auto sortedNodes = topologicalOrder(genes_, topology_);
 
-    const int startNodeId = static_cast<int>(utils::getRandom(0,sortedNodes.size()-ONodes));
-    const int endNodeId = static_cast<int>(utils::getRandom(std::max(INodes+1, startNodeId+1),sortedNodes.size()));
+    const std::size_t startPos = utils::randomIndex(sortedNodes.size());
 
-    auto newPair = std::make_pair(sortedNodes[startNodeId], sortedNodes[endNodeId]);
-    // Check if mutation already exists
-    if (synapseMap.contains(newPair)) {
-        // Check if genome has mutation
-        const int historicalNumber = synapseMap[std::pair(sortedNodes[startNodeId], sortedNodes[endNodeId])];
-        for (auto &synapse : connectionGenes) {
-            // If exists, enable and give up on adding
-            if (synapse.historicalNumber == historicalNumber) {synapse.enable(); return;}
+    if (topology_.isOutput(sortedNodes[startPos]) || startPos >= sortedNodes.size() - 1) return;
+
+    const std::size_t endPos = startPos + 1 + utils::randomIndex(sortedNodes.size() - startPos - 1);
+
+    if (topology_.isInput(sortedNodes[endPos]) || topology_.isBias(sortedNodes[endPos])) return;
+
+    auto newPair = std::make_pair(sortedNodes[startPos], sortedNodes[endPos]);
+
+    if (tracker.isNew(newPair)) {
+        const int innovation = tracker.innovationFor(newPair);
+
+        genes_.emplace_back(newPair.first, newPair.second, utils::getRandom(cfg.weightMin, cfg.weightMax),
+                            innovation);
+    } else {
+        const int innovation = tracker.innovationFor(newPair);
+        auto it = std::ranges::find_if(genes_, [&](const Synapse& s) { return s.innovation == innovation; });
+
+        // If genome already has it, enable and give up on adding
+        if (it != genes_.end()) {
+            it->enable();
+            return;
         }
-        // If it doesn't add with old historicalNumber
-        connectionGenes.emplace_back(sortedNodes[startNodeId], sortedNodes[endNodeId], utils::getRandom(), historicalNumber);
-    }
-    // It's a new mutation:
-    else {
-        const auto historicalNumber = getInnovation();
-        connectionGenes.emplace_back(sortedNodes[startNodeId], sortedNodes[endNodeId], utils::getRandom(), historicalNumber);
-        synapseMap[std::pair(sortedNodes[startNodeId], sortedNodes[endNodeId])] = historicalNumber;
+
+        genes_.emplace_back(newPair.first, newPair.second, utils::getRandom(cfg.weightMin, cfg.weightMax),
+                            innovation);
     }
 }
 
 void Genome::enableConnection() {
     // Choose a random disabled connection and enable it
     std::vector<Synapse*> disabledConnections;
-    for (auto& synapse : connectionGenes) {
-        if (!synapse.isEnabled) {disabledConnections.push_back(&synapse);}
+    for (auto& synapse : genes_) {
+        if (!synapse.isEnabled) {
+            disabledConnections.push_back(&synapse);
+        }
     }
 
-    if (disabledConnections.empty()) {return;}
+    if (disabledConnections.empty()) {
+        return;
+    }
 
-    auto connectionToDisable = static_cast<int>(utils::getRandom(0,disabledConnections.size()));
-    disabledConnections[connectionToDisable]->enable();
+    auto connectionToEnable = utils::randomIndex(disabledConnections.size());
+    disabledConnections[connectionToEnable]->enable();
 }
 
 void Genome::disableConnection() {
     // Choose a random enabled connection and disable it
     std::vector<Synapse*> enabledConnections;
-    for (auto& synapse : connectionGenes) {
-        if (synapse.isEnabled) {enabledConnections.push_back(&synapse);}
+    for (auto& synapse : genes_) {
+        if (synapse.isEnabled) {
+            enabledConnections.push_back(&synapse);
+        }
     }
 
-    if (enabledConnections.empty()) {return;}
+    if (enabledConnections.empty()) {
+        return;
+    }
 
-    auto connectionToDisable = static_cast<int>(utils::getRandom(0,enabledConnections.size()));
+    auto connectionToDisable = utils::randomIndex(enabledConnections.size());
     enabledConnections[connectionToDisable]->disable();
 }
 
-void Genome::mutate() {
-    constexpr double probMutWeight = 0.8;
-    constexpr double probMutConn = 0.05;
-    constexpr double probMutNode = 0.03;
-    constexpr double probDisConn = 0.2;
-    constexpr double probEnConn = 0.1;
-
-    if (!connectionGenes.empty()) {
-        if (utils::getRandom(0,1) < probMutNode) mutateNode();
-        if (utils::getRandom(0,1) < probMutWeight) mutateWeight();
-        if (utils::getRandom(0,1) < probEnConn) enableConnection();
-        if (utils::getRandom(0,1) < probDisConn) disableConnection();
+void Genome::mutate(InnovationTracker& tracker, const MutationConfig& cfg) {
+    if (!genes_.empty()) {
+        if (utils::getRandom(0, 1) < cfg.probAddNode) mutateNode(tracker);
+        if (utils::getRandom(0, 1) < cfg.probMutateWeight) mutateWeight(cfg);
+        if (utils::getRandom(0, 1) < cfg.probEnableConnection) enableConnection();
+        if (utils::getRandom(0, 1) < cfg.probDisableConnection) disableConnection();
     }
 
-    if (utils::getRandom(0,1) < probMutConn) mutateConnection();
-
-}
-
-// Thought-up implementation, normally it's DFS(postorder)
-std::vector<int> Genome::topSort() {
-    std::unordered_set<int> seen;
-    std::vector<int> helper;
-    std::deque<std::shared_ptr<Node>> queue;
-    std::vector<int> result;
-
-    // setup BFS
-    for (auto& node : outputNodes) {
-        queue.push_back(node);
-        helper.push_back(node->getNumber());
-    }
-
-    // BFS through nodes
-    while (!queue.empty()) {
-        const auto node = queue.front();
-        queue.pop_front();
-        for (auto& previous : node->getPrevious()) {
-            queue.push_back(previous);
-            helper.push_back(previous->getNumber());
-        }
-    }
-
-    // Make sure inputs and bias are always included
-    for (int i = INodes; i >= 0; i--) {
-        helper.push_back(i);
-    }
-
-    // Create output vector
-    for (int i = helper.size() - 1; i >= 0; i--) {
-        if (!seen.contains(helper[i])) {
-            seen.insert(helper[i]);
-            result.push_back(helper[i]);
-        }
-    }
-
-    return result;
+    if (utils::getRandom(0, 1) < cfg.probAddConnection) mutateConnection(tracker, cfg);
+    // Convention: genes_ are stored sorted by innovation
+    std::ranges::sort(genes_, {}, &Synapse::innovation); 
 }
