@@ -12,6 +12,7 @@ add_library(glial
     src/genome/topology.cpp
     src/utils.cpp
     src/network.cpp
+    src/population.cpp
     # TODO: add src/AI_player.cpp src/AI_manager.cpp once decoupled from SFML
 )
 add_library(glial::glial ALIAS glial)
@@ -26,6 +27,7 @@ if(GLIAL_BUILD_TESTS)
         tests/network_test.cpp
         tests/genome_test.cpp
         tests/topology_test.cpp
+        tests/population_test.cpp
     )
     target_link_libraries(glial_tests PRIVATE glial::glial GTest::gtest_main)
     include(GoogleTest)

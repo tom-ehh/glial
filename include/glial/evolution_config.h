@@ -32,10 +32,20 @@ struct SpeciationConfig {
     double compatibilityThreshold = 3.0;
 };
 
+struct ReproductionConfig {
+    // Species with at least this many members pass their best genome on unchanged
+    int minSpeciesSizeForElite = 6;
+    // Share of each generation made by mutating a copy of one parent (no crossover)
+    double mutateOnlyFraction = 0.25;
+    // Chance that a crossover picks its two parents from (possibly) different species
+    double probInterspecies = 0.001;
+};
+
 struct EvolutionConfig {
     MutationConfig mutation;
     CrossoverConfig crossover;
     SpeciationConfig speciation;
+    ReproductionConfig reproduction;
 };
 
 #endif //EVOLUTION_CONFIG_H
