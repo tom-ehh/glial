@@ -31,7 +31,7 @@ Tests can be disabled with `-DGLIAL_BUILD_TESTS=OFF`.
   - [x] Extract core from Flinchy Finch
   - [x] Move to a more SOLID approach
   - [x] Add centralized config
-  - [ ] Rework the evolution loop
+  - [x] Rework the evolution loop
   - [ ] Finalize framework independence
   - [ ] Tests
 - [ ] Optimization
